@@ -1,0 +1,27 @@
+{
+  "name": "mpesa-tracker",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "excel": "^1.0.1",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "js": "^0.1.0",
+    "node-cron": "^4.6.0",
+    "nodemailer": "^10.6.3",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
