@@ -86,19 +86,24 @@ app.post('/api/mpesa-sms', async (req, res) => {
 
 
 
-async function sendWeeklyReport() {
+
+
+
+async function sendReport(days = 1, label = 'Daily') {
   try {
     const res = await pool.query(
       `SELECT receipt_code, tx_type, party_name, amount, balance, created_at
        FROM mpesa_transactions
-       WHERE created_at >= NOW() - INTERVAL '7 days'
-       ORDER BY created_at DESC`
+       WHERE created_at >= NOW() - ($1 * INTERVAL '1 day')
+       ORDER BY created_at DESC`,
+      [days]
     );
 
-    if (res.rows.length === 0) return console.log('No transactions this week.');
+    if (res.rows.length === 0) return console.log(`No transactions for ${label} report.`);
 
+    const fileName = `${label.toLowerCase()}_mpesa.xlsx`;
     const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('Weekly M-Pesa Statement');
+    const sheet = workbook.addWorksheet(`${label} M-Pesa Statement`);
     sheet.columns = [
       { header: 'Receipt', key: 'receipt_code', width: 15 },
       { header: 'Type', key: 'tx_type', width: 14 },
@@ -108,7 +113,7 @@ async function sendWeeklyReport() {
       { header: 'Date', key: 'created_at', width: 22 },
     ];
     sheet.addRows(res.rows);
-    await workbook.xlsx.writeFile('weekly_mpesa.xlsx');
+    await workbook.xlsx.writeFile(fileName);
 
     const totals = { EXPENSE: 0, INCOME: 0, WITHDRAWAL: 0, AIRTIME: 0 };
     res.rows.forEach((r) => {
@@ -121,7 +126,7 @@ async function sendWeeklyReport() {
         labels: ['Expenses/Till', 'Income', 'Withdrawals', 'Airtime'],
         datasets: [
           {
-            label: 'Weekly M-Pesa Summary (KES)',
+            label: `${label} M-Pesa Summary (KES)`,
             data: [totals.EXPENSE, totals.INCOME, totals.WITHDRAWAL, totals.AIRTIME],
             backgroundColor: ['#ef4444', '#22c55e', '#f59e0b', '#3b82f6'],
           },
@@ -140,19 +145,19 @@ async function sendWeeklyReport() {
     await transporter.sendMail({
       from: `"M-Pesa Auto-Tracker" <${process.env.EMAIL_USER}>`,
       to: process.env.EMAIL_USER,
-      subject: 'Your Weekly M-Pesa Statement & Spending Chart',
+      subject: `Your ${label} M-Pesa Statement & Spending Chart`,
       html: `
-        <h2>Weekly M-Pesa Summary</h2>
+        <h2>${label} M-Pesa Summary</h2>
         <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
-        <img src="${chartUrl}" alt="Weekly Spending Chart" />
-        <p>Your detailed Excel statement is attached below.</p>
+        <img src="${chartUrl}" alt="${label} Spending Chart" />
+        <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
       `,
-      attachments: [{ filename: 'weekly_mpesa.xlsx', path: './weekly_mpesa.xlsx' }],
+      attachments: [{ filename: fileName, path: `./${fileName}` }],
     });
 
-    console.log('Weekly M-Pesa report emailed!');
+    console.log(`${label} M-Pesa report emailed!`);
   } catch (err) {
-    console.error('Weekly report failed:', err.message);
+    console.error(`${label} report failed:`, err.message);
   }
 }
 
@@ -160,15 +165,15 @@ async function sendWeeklyReport() {
 
 
 app.get('/api/test-report', async (req, res) => {
-  await sendWeeklyReport();
-  res.send('Weekly report triggered! Check your email.');
+  await sendReport(1, 'Daily');
+  res.send('Daily report triggered! Check your email.');
 });
 
 
+cron.schedule('0 20 * * *', () => sendReport(1, 'Daily'), { timezone: 'Africa/Nairobi' });
 
 
-
-cron.schedule('0 20 * * 0', sendWeeklyReport, { timezone: 'Africa/Nairobi' });
+cron.schedule('0 20 * * 0', () => sendReport(7, 'Weekly'), { timezone: 'Africa/Nairobi' });
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`M-Pesa Server running on http://localhost:${PORT}`));
