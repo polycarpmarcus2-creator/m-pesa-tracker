@@ -1,8 +1,8 @@
 import 'dotenv/config';
+import fs from 'fs';
 import express from 'express';
 import pg from 'pg';
 import ExcelJS from 'exceljs';
-import nodemailer from 'nodemailer';
 import cron from 'node-cron';
 
 const { Pool } = pg;
@@ -13,8 +13,6 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
 });
-
-
 
 app.get('/', (req, res) => {
   res.status(200).send('M-Pesa Tracker API is awake and running.');
@@ -130,47 +128,56 @@ async function sendReport(days = 1, label = 'Daily') {
       },
     };
 
- 
     const chartUrl = `https://quickchart.io{encodeURIComponent(
       JSON.stringify(chartConfig)
     )}`;
 
-    const transporter = nodemailer.createTransport({
-      service: 'gmail',
-      auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
+    const fileBuffer = fs.readFileSync(`./${fileName}`);
+
+    const emailRes = await fetch('https://resend.com', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: 'M-Pesa Tracker <onboarding@resend.dev>',
+        to: process.env.EMAIL_USER,
+        subject: `Your ${label} M-Pesa Statement & Spending Chart`,
+        html: `
+          <h2>${label} M-Pesa Summary</h2>
+          <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
+          <img src="${chartUrl}" alt="${label} Spending Chart" />
+          <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
+        `,
+        attachments: [
+          {
+            filename: fileName,
+            content: fileBuffer.toString('base64'),
+          },
+        ],
+      }),
     });
 
-    await transporter.sendMail({
-      from: `"M-Pesa Auto-Tracker" <${process.env.EMAIL_USER}>`,
-      to: process.env.EMAIL_USER,
-      subject: `Your ${label} M-Pesa Statement & Spending Chart`,
-      html: `
-        <h2>${label} M-Pesa Summary</h2>
-        <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
-        <img src="${chartUrl}" alt="${label} Spending Chart" />
-        <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
-      `,
-      attachments: [{ filename: fileName, path: `./${fileName}` }],
-    });
+    if (!emailRes.ok) {
+      const errText = await emailRes.text();
+      throw new Error(`Resend API error: ${errText}`);
+    }
 
-    console.log(`${label} M-Pesa report emailed!`);
+    console.log(`${label} M-Pesa report emailed via Resend!`);
   } catch (err) {
     console.error(`${label} report failed:`, err.message);
   }
 }
 
-
-app.get('/api/test-report', async (req, res) => {
+app.get('/api/test-report', (req, res) => {
   const days = Number(req.query.days) || 1;
   const label = days > 1 ? `${days}-Day` : 'Daily';
-  await sendReport(days, label);
-  res.send(`${label} report triggered! Check your email and Render logs.`);
+  sendReport(days, label);
+  res.send(`${label} report triggered! Check your email in 5 seconds.`);
 });
 
-
 cron.schedule('0 20 * * *', () => sendReport(1, 'Daily'), { timezone: 'Africa/Nairobi' });
-
-
 cron.schedule('0 20 * * 0', () => sendReport(7, 'Weekly'), { timezone: 'Africa/Nairobi' });
 
 const PORT = process.env.PORT || 3000;
