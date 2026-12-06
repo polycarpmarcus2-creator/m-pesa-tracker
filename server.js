@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'fs';
+import https from 'https';
 import express from 'express';
 import pg from 'pg';
 import ExcelJS from 'exceljs';
@@ -80,6 +81,40 @@ app.post('/api/mpesa-sms', async (req, res) => {
   }
 });
 
+function postToResend(apiKey, payload) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = https.request(
+      {
+        hostname: 'https://resend.com',
+        port: 443,
+        path: '/emails',
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey.trim()}`,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          'User-Agent': 'NodeJS-MpesaTracker/1.0',
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => (data += chunk));
+        res.on('end', () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            resolve(JSON.parse(data));
+          } else {
+            reject(new Error(`Resend HTTP ${res.statusCode}: ${data}`));
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
 async function sendReport(days = 1, label = 'Daily') {
   const res = await pool.query(
     `SELECT receipt_code, tx_type, party_name, amount, balance, created_at
@@ -132,38 +167,24 @@ async function sendReport(days = 1, label = 'Daily') {
 
   const fileBuffer = fs.readFileSync(`./${fileName}`);
 
-  const emailRes = await fetch('https://resend.com', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-      'User-Agent': 'mpesa-tracker/1.0',
-    },
-    body: JSON.stringify({
-      from: 'M-Pesa Tracker <onboarding@resend.dev>',
-      to: process.env.EMAIL_USER,
-      subject: `Your ${label} M-Pesa Statement & Spending Chart`,
-      html: `
-        <h2>${label} M-Pesa Summary</h2>
-        <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
-        <img src="${chartUrl}" alt="${label} Spending Chart" />
-        <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
-      `,
-      attachments: [
-        {
-          filename: fileName,
-          content: fileBuffer.toString('base64'),
-        },
-      ],
-    }),
+  const responseData = await postToResend(process.env.RESEND_API_KEY, {
+    from: 'M-Pesa Tracker <onboarding@resend.dev>',
+    to: process.env.EMAIL_USER.trim(),
+    subject: `Your ${label} M-Pesa Statement & Spending Chart`,
+    html: `
+      <h2>${label} M-Pesa Summary</h2>
+      <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
+      <img src="${chartUrl}" alt="${label} Spending Chart" />
+      <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
+    `,
+    attachments: [
+      {
+        filename: fileName,
+        content: fileBuffer.toString('base64'),
+      },
+    ],
   });
 
-  const rawBody = await emailRes.text();
-  if (!emailRes.ok) {
-    throw new Error(`Status ${emailRes.status}: ${rawBody.slice(0, 300)}`);
-  }
-
-  const responseData = JSON.parse(rawBody);
   console.log(`${label} M-Pesa report emailed via Resend!`, responseData);
   return `SUCCESS! Sent ${res.rows.length} transactions to ${process.env.EMAIL_USER}. Resend ID: ${responseData.id}`;
 }
