@@ -86,7 +86,7 @@ function postToResend(apiKey, payload) {
     const body = JSON.stringify(payload);
     const req = https.request(
       {
-        hostname: 'https://resend.com',
+        hostname: 'api.resend.com',
         port: 443,
         path: '/emails',
         method: 'POST',
