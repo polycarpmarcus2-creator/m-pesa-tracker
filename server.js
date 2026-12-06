@@ -81,116 +81,105 @@ app.post('/api/mpesa-sms', async (req, res) => {
 });
 
 async function sendReport(days = 1, label = 'Daily') {
-  try {
-    const res = await pool.query(
-      `SELECT receipt_code, tx_type, party_name, amount, balance, created_at
-       FROM mpesa_transactions
-       WHERE created_at >= NOW() - ($1 * INTERVAL '1 day')
-       ORDER BY created_at DESC`,
-      [days]
-    );
+  const res = await pool.query(
+    `SELECT receipt_code, tx_type, party_name, amount, balance, created_at
+     FROM mpesa_transactions
+     WHERE created_at >= NOW() - ($1 * INTERVAL '1 day')
+     ORDER BY created_at DESC`,
+    [days]
+  );
 
-    if (res.rows.length === 0) {
-      console.log(`No transactions for ${label} report.`);
-      return;
-    }
-
-    const fileName = `${label.toLowerCase()}_mpesa.xlsx`;
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet(`${label} M-Pesa Statement`);
-    sheet.columns = [
-      { header: 'Receipt', key: 'receipt_code', width: 15 },
-      { header: 'Type', key: 'tx_type', width: 14 },
-      { header: 'Paid To / From', key: 'party_name', width: 30 },
-      { header: 'Amount (KES)', key: 'amount', width: 15 },
-      { header: 'Balance (KES)', key: 'balance', width: 15 },
-      { header: 'Date', key: 'created_at', width: 22 },
-    ];
-    sheet.addRows(res.rows);
-    await workbook.xlsx.writeFile(fileName);
-
-    const totals = { EXPENSE: 0, INCOME: 0, WITHDRAWAL: 0, AIRTIME: 0 };
-    res.rows.forEach((r) => {
-      if (totals[r.tx_type] !== undefined) totals[r.tx_type] += Number(r.amount);
-    });
-
-    const chartConfig = {
-      type: 'bar',
-      data: {
-        labels: ['Expenses/Till', 'Income', 'Withdrawals', 'Airtime'],
-        datasets: [
-          {
-            label: `${label} M-Pesa Summary (KES)`,
-            data: [totals.EXPENSE, totals.INCOME, totals.WITHDRAWAL, totals.AIRTIME],
-            backgroundColor: ['#ef4444', '#22c55e', '#f59e0b', '#3b82f6'],
-          },
-        ],
-      },
-    };
-
-    const chartUrl = `https://quickchart.io{encodeURIComponent(
-      JSON.stringify(chartConfig)
-    )}`;
-
-    const fileBuffer = fs.readFileSync(`./${fileName}`);
-
-    const emailRes = await fetch('https://resend.com', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: 'M-Pesa Tracker <onboarding@resend.dev>',
-        to: process.env.EMAIL_USER,
-        subject: `Your ${label} M-Pesa Statement & Spending Chart`,
-        html: `
-          <h2>${label} M-Pesa Summary</h2>
-          <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
-          <img src="${chartUrl}" alt="${label} Spending Chart" />
-          <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
-        `,
-        attachments: [
-          {
-            filename: fileName,
-            content: fileBuffer.toString('base64'),
-          },
-        ],
-      }),
-    });
-
-    if (!emailRes.ok) {
-      const errText = await emailRes.text();
-      throw new Error(`Resend API error: ${errText}`);
-    }
-
-    console.log(`${label} M-Pesa report emailed via Resend!`);
-  } catch (err) {
-    console.error(`${label} report failed:`, err.message);
+  if (res.rows.length === 0) {
+    return `No transactions found in the last ${days} day(s).`;
   }
+
+  const fileName = `${label.toLowerCase()}_mpesa.xlsx`;
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(`${label} M-Pesa Statement`);
+  sheet.columns = [
+    { header: 'Receipt', key: 'receipt_code', width: 15 },
+    { header: 'Type', key: 'tx_type', width: 14 },
+    { header: 'Paid To / From', key: 'party_name', width: 30 },
+    { header: 'Amount (KES)', key: 'amount', width: 15 },
+    { header: 'Balance (KES)', key: 'balance', width: 15 },
+    { header: 'Date', key: 'created_at', width: 22 },
+  ];
+  sheet.addRows(res.rows);
+  await workbook.xlsx.writeFile(fileName);
+
+  const totals = { EXPENSE: 0, INCOME: 0, WITHDRAWAL: 0, AIRTIME: 0 };
+  res.rows.forEach((r) => {
+    if (totals[r.tx_type] !== undefined) totals[r.tx_type] += Number(r.amount);
+  });
+
+  const chartConfig = {
+    type: 'bar',
+    data: {
+      labels: ['Expenses/Till', 'Income', 'Withdrawals', 'Airtime'],
+      datasets: [
+        {
+          label: `${label} M-Pesa Summary (KES)`,
+          data: [totals.EXPENSE, totals.INCOME, totals.WITHDRAWAL, totals.AIRTIME],
+          backgroundColor: ['#ef4444', '#22c55e', '#f59e0b', '#3b82f6'],
+        },
+      ],
+    },
+  };
+
+  const chartUrl = `https://quickchart.io{encodeURIComponent(
+    JSON.stringify(chartConfig)
+  )}`;
+
+  const fileBuffer = fs.readFileSync(`./${fileName}`);
+
+  const emailRes = await fetch('https://resend.com', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: 'M-Pesa Tracker <onboarding@resend.dev>',
+      to: process.env.EMAIL_USER,
+      subject: `Your ${label} M-Pesa Statement & Spending Chart`,
+      html: `
+        <h2>${label} M-Pesa Summary</h2>
+        <p>Total Spent/Paid: <b>KES ${totals.EXPENSE.toLocaleString()}</b> | Total Received: <b>KES ${totals.INCOME.toLocaleString()}</b></p>
+        <img src="${chartUrl}" alt="${label} Spending Chart" />
+        <p>Your detailed ${label.toLowerCase()} Excel statement is attached below.</p>
+      `,
+      attachments: [
+        {
+          filename: fileName,
+          content: fileBuffer.toString('base64'),
+        },
+      ],
+    }),
+  });
+
+  const responseData = await emailRes.json();
+  if (!emailRes.ok) {
+    throw new Error(JSON.stringify(responseData));
+  }
+
+  console.log(`${label} M-Pesa report emailed via Resend!`, responseData);
+  return `SUCCESS! Sent ${res.rows.length} transactions to ${process.env.EMAIL_USER}. Resend ID: ${responseData.id}`;
 }
-
-
 
 app.get('/api/test-report', async (req, res) => {
   const days = Number(req.query.days) || 30;
   const label = `${days}-Day`;
   try {
-    const dbRes = await pool.query(
-      `SELECT receipt_code, tx_type, party_name, amount, balance, created_at
-       FROM mpesa_transactions
-       WHERE created_at >= NOW() - ($1 * INTERVAL '1 day')
-       ORDER BY created_at DESC`,
-      [days]
-    );
-
-    if (dbRes.rows.length === 0) {
-      return res.send(`Found 0 transactions in the last ${days} days.`);
-    }
-
-    await sendReport(days, label);
-    res.send(`SUCCESS! Found ${dbRes.rows.length} transactions and sent to ${process.env.EMAIL_USER}.`);
+    const result = await sendReport(days, label);
+    res.send(result);
   } catch (err) {
+    console.error(`${label} report failed:`, err.message);
     res.status(500).send(`ERROR: ${err.message}`);
   }
 });
+
+cron.schedule('0 20 * * *', () => sendReport(1, 'Daily').catch(console.error), { timezone: 'Africa/Nairobi' });
+cron.schedule('0 20 * * 0', () => sendReport(7, 'Weekly').catch(console.error), { timezone: 'Africa/Nairobi' });
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`M-Pesa Server running on http://localhost:${PORT}`));
