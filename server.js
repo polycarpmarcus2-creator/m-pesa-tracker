@@ -170,15 +170,27 @@ async function sendReport(days = 1, label = 'Daily') {
   }
 }
 
-app.get('/api/test-report', (req, res) => {
-  const days = Number(req.query.days) || 1;
-  const label = days > 1 ? `${days}-Day` : 'Daily';
-  sendReport(days, label);
-  res.send(`${label} report triggered! Check your email in 5 seconds.`);
+
+
+app.get('/api/test-report', async (req, res) => {
+  const days = Number(req.query.days) || 30;
+  const label = `${days}-Day`;
+  try {
+    const dbRes = await pool.query(
+      `SELECT receipt_code, tx_type, party_name, amount, balance, created_at
+       FROM mpesa_transactions
+       WHERE created_at >= NOW() - ($1 * INTERVAL '1 day')
+       ORDER BY created_at DESC`,
+      [days]
+    );
+
+    if (dbRes.rows.length === 0) {
+      return res.send(`Found 0 transactions in the last ${days} days.`);
+    }
+
+    await sendReport(days, label);
+    res.send(`SUCCESS! Found ${dbRes.rows.length} transactions and sent to ${process.env.EMAIL_USER}.`);
+  } catch (err) {
+    res.status(500).send(`ERROR: ${err.message}`);
+  }
 });
-
-cron.schedule('0 20 * * *', () => sendReport(1, 'Daily'), { timezone: 'Africa/Nairobi' });
-cron.schedule('0 20 * * 0', () => sendReport(7, 'Weekly'), { timezone: 'Africa/Nairobi' });
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`M-Pesa Server running on http://localhost:${PORT}`));
