@@ -9,7 +9,6 @@ const { Pool } = pg;
 const app = express();
 app.use(express.json());
 
-
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
@@ -17,6 +16,9 @@ const pool = new Pool({
 
 
 
+app.get('/', (req, res) => {
+  res.status(200).send('M-Pesa Tracker API is awake and running.');
+});
 
 function parseMpesaSms(text) {
   const codeMatch = text.match(/^([A-Z0-9]{10})\sConfirmed/i);
@@ -53,9 +55,6 @@ function parseMpesaSms(text) {
   };
 }
 
-
-
-
 app.post('/api/mpesa-sms', async (req, res) => {
   if (req.headers['x-secret-key'] !== process.env.SECRET_KEY) {
     return res.status(403).json({ error: 'Unauthorized' });
@@ -83,12 +82,6 @@ app.post('/api/mpesa-sms', async (req, res) => {
   }
 });
 
-
-
-
-
-
-
 async function sendReport(days = 1, label = 'Daily') {
   try {
     const res = await pool.query(
@@ -99,7 +92,10 @@ async function sendReport(days = 1, label = 'Daily') {
       [days]
     );
 
-    if (res.rows.length === 0) return console.log(`No transactions for ${label} report.`);
+    if (res.rows.length === 0) {
+      console.log(`No transactions for ${label} report.`);
+      return;
+    }
 
     const fileName = `${label.toLowerCase()}_mpesa.xlsx`;
     const workbook = new ExcelJS.Workbook();
@@ -133,6 +129,8 @@ async function sendReport(days = 1, label = 'Daily') {
         ],
       },
     };
+
+ 
     const chartUrl = `https://quickchart.io{encodeURIComponent(
       JSON.stringify(chartConfig)
     )}`;
@@ -162,11 +160,11 @@ async function sendReport(days = 1, label = 'Daily') {
 }
 
 
-
-
 app.get('/api/test-report', async (req, res) => {
-  await sendReport(1, 'Daily');
-  res.send('Daily report triggered! Check your email.');
+  const days = Number(req.query.days) || 1;
+  const label = days > 1 ? `${days}-Day` : 'Daily';
+  await sendReport(days, label);
+  res.send(`${label} report triggered! Check your email and Render logs.`);
 });
 
 
