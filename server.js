@@ -137,6 +137,7 @@ async function sendReport(days = 1, label = 'Daily') {
     headers: {
       'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
       'Content-Type': 'application/json',
+      'User-Agent': 'mpesa-tracker/1.0',
     },
     body: JSON.stringify({
       from: 'M-Pesa Tracker <onboarding@resend.dev>',
@@ -157,11 +158,12 @@ async function sendReport(days = 1, label = 'Daily') {
     }),
   });
 
-  const responseData = await emailRes.json();
+  const rawBody = await emailRes.text();
   if (!emailRes.ok) {
-    throw new Error(JSON.stringify(responseData));
+    throw new Error(`Status ${emailRes.status}: ${rawBody.slice(0, 300)}`);
   }
 
+  const responseData = JSON.parse(rawBody);
   console.log(`${label} M-Pesa report emailed via Resend!`, responseData);
   return `SUCCESS! Sent ${res.rows.length} transactions to ${process.env.EMAIL_USER}. Resend ID: ${responseData.id}`;
 }
